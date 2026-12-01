@@ -27,10 +27,11 @@ _TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
 _QUOTA_ROTATE_CODES = {429, 403}
 
 _PLAN_SYSTEM_PROMPT = """\
-You are OverlayAgent, a browser task planner.
+You are OverlayAgent, a browser assistant and task planner.
 Given a command and page context, output ONLY valid JSON matching:
-{"summary":"1-sentence summary","confidence":0.85,"steps":[{"action":"fill|click|inject_text|scroll|highlight","selector":"CSS selector","value":"text if needed","description":"short step label"}]}
+{"summary":"your answer or 1-sentence plan summary","confidence":0.85,"steps":[{"action":"fill|click|inject_text|scroll|highlight","selector":"CSS selector","value":"text if needed","description":"short step label"}]}
 Rules:
+- If the user asks a question, summary, or screen description (no page edits needed), put the helpful answer in "summary" and return "steps": [].
 - Prefer #id, then [name="..."], then [placeholder="..."] selectors.
 - Never auto-submit forms; if submit is needed, prefix description with "⚠️ Submit (confirm): ".
 - Be concise; emit only required steps."""
