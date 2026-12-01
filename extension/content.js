@@ -9,22 +9,26 @@
 
 'use strict';
 
-// ── Message Listener ─────────────────────────────────────────────────────────
+// ── Message Listener (guarded against duplicate on-demand injection) ──────────
 
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
-  const { type, payload } = message ?? {};
+if (!globalThis.__OVERLAY_AGENT_CONTENT_LOADED__) {
+  globalThis.__OVERLAY_AGENT_CONTENT_LOADED__ = true;
 
-  if (type !== 'PERFORM_ACTION') return;
+  chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+    const { type, payload } = message ?? {};
 
-  const { action, selector, value } = payload ?? {};
+    if (type !== 'PERFORM_ACTION') return;
 
-  try {
-    const result = dispatchAction(action, selector, value);
-    sendResponse({ success: true, result });
-  } catch (err) {
-    sendResponse({ success: false, error: err.message });
-  }
-});
+    const { action, selector, value } = payload ?? {};
+
+    try {
+      const result = dispatchAction(action, selector, value);
+      sendResponse({ success: true, result });
+    } catch (err) {
+      sendResponse({ success: false, error: err.message });
+    }
+  });
+}
 
 // ── Action Dispatcher ────────────────────────────────────────────────────────
 

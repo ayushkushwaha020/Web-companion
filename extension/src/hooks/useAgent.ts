@@ -81,14 +81,14 @@ export function useAgent(): UseAgentReturn {
           }
         }
 
-        // Log user message
+        // Log user message in background without blocking the API call
         const userMsg: Message = {
           id: generateId(),
           role: 'user',
           content: command,
           timestamp: Date.now(),
         };
-        await appendMessage(userMsg);
+        void appendMessage(userMsg);
 
         // Plan
         setStatus('planning');
@@ -109,7 +109,7 @@ export function useAgent(): UseAgentReturn {
           timestamp: Date.now(),
           plan: agentPlan,
         };
-        await appendMessage(assistantMsg);
+        void appendMessage(assistantMsg);
 
         setStatus('confirming'); // hand off to user to confirm
       } catch (err) {
@@ -138,8 +138,8 @@ export function useAgent(): UseAgentReturn {
         stepResults.push(r);
         setResults([...stepResults]);
 
-        // Small delay between actions to avoid overwhelming the page
-        await sleep(300);
+        // Brief pause so reactive page bindings settle between steps
+        await sleep(30);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         const r: TaskResult = { stepIndex: i, success: false, error: message };

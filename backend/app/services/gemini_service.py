@@ -7,7 +7,6 @@ Supports:
   - Automatic retry + model fallback on 429/503
 """
 
-import asyncio
 import base64
 import json
 import logging
@@ -168,41 +167,30 @@ class GeminiService:
         for api_key in keys:
             client = self._get_client(api_key)
             for model_name in models:
-                for attempt in range(2):
-                    try:
-                        return await client.aio.models.generate_content(
-                            model=model_name,
-                            contents=contents,
-                            config=config,
+                try:
+                    return await client.aio.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                except genai_errors.APIError as exc:
+                    last_exc = exc
+                    code = getattr(exc, "code", None)
+                    if code in _QUOTA_ROTATE_CODES:
+                        logger.warning(
+                            "Key/quota error (%s) on model=%s; switching key/model",
+                            code,
+                            model_name,
                         )
-                    except genai_errors.APIError as exc:
-                        last_exc = exc
-                        code = getattr(exc, "code", None)
-                        if code in _QUOTA_ROTATE_CODES:
-                            logger.warning(
-                                "Key/quota error (%s) on model=%s; switching key/model",
-                                code,
-                                model_name,
-                            )
-                            break  # switch model or next key
-                        if code in _TRANSIENT_STATUS_CODES:
-                            logger.warning(
-                                "Gemini transient error | model=%s attempt=%d code=%s",
-                                model_name,
-                                attempt + 1,
-                                code,
-                            )
-                            if attempt == 0:
-                                await asyncio.sleep(0.4)
-                                continue
-                            break
-                        if code == 404:
-                            logger.warning(
-                                "Gemini model unavailable (%s), trying fallback",
-                                model_name,
-                            )
-                            break
-                        raise
+                        continue
+                    if code in _TRANSIENT_STATUS_CODES or code == 404:
+                        logger.warning(
+                            "Gemini error | model=%s code=%s; trying next fallback",
+                            model_name,
+                            code,
+                        )
+                        continue
+                    raise
 
         code = getattr(last_exc, "code", 503) or 503
         status_code = code if code in (429, 503) else 503

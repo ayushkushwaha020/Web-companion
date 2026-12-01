@@ -128,12 +128,33 @@ async function handleExecuteAction(payload, sendResponse) {
       return;
     }
 
-    await chrome.tabs.sendMessage(targetTab.id, {
+    const msg = {
       type: 'PERFORM_ACTION',
       payload: { action, selector, value },
-    });
+    };
 
-    sendResponse({ success: true });
+    let response;
+    try {
+      response = await chrome.tabs.sendMessage(targetTab.id, msg);
+    } catch (err) {
+      // Content script is not yet injected (e.g., tab was open before extension install/reload)
+      if (String(err?.message).includes('Receiving end does not exist')) {
+        await chrome.scripting.executeScript({
+          target: { tabId: targetTab.id },
+          files: ['content.js'],
+        });
+        response = await chrome.tabs.sendMessage(targetTab.id, msg);
+      } else {
+        throw err;
+      }
+    }
+
+    if (response && response.success === false) {
+      sendResponse({ error: response.error || 'Action failed in page.' });
+      return;
+    }
+
+    sendResponse({ success: true, result: response?.result });
   } catch (err) {
     sendResponse({ error: err.message });
   }

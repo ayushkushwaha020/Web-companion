@@ -6,6 +6,7 @@
 import { useState, useRef, useEffect } from 'react';
 import { Send, Camera, Zap, CheckCircle, XCircle, Loader2, AlertTriangle } from 'lucide-react';
 import { useAgent } from '../hooks/useAgent';
+import { checkHealth } from '../services/api.service';
 import { PlanConfirmation } from './PlanConfirmation';
 import { StatusBadge } from './StatusBadge';
 import type { Settings } from '../types';
@@ -19,6 +20,11 @@ export function ChatPanel({ settings }: ChatPanelProps) {
   const [forceScreenshot, setForceScreenshot] = useState<boolean | undefined>(undefined);
   const { status, plan, results, error, runTask, confirmAndExecute, cancelTask } = useAgent();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  // Wake up Render free-tier backend as soon as side panel opens
+  useEffect(() => {
+    checkHealth().catch(() => {});
+  }, []);
 
   // Auto-resize textarea
   useEffect(() => {
