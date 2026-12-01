@@ -4,7 +4,7 @@
 
 import { useState } from 'react';
 import { Save, ExternalLink } from 'lucide-react';
-import type { Settings } from '../types';
+import type { ScreenshotMode, Settings } from '../types';
 
 interface SettingsPanelProps {
   settings: Settings;
@@ -26,19 +26,31 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
 
   return (
     <div style={styles.root}>
-      <Section title="Backend">
+      <Section title="Backend & API Key">
         <Field label="API Base URL" hint="URL of your running FastAPI backend">
           <input
             style={styles.input}
             type="url"
             value={local.apiBaseUrl}
             onChange={(e) => setLocal((s) => ({ ...s, apiBaseUrl: e.target.value }))}
-            placeholder="http://localhost:8000"
+            placeholder="https://web-companion-api.onrender.com"
+          />
+        </Field>
+        <Field
+          label="Your Gemini API Key (Optional — BYOK)"
+          hint="Stored only in your browser. Uses your own free AI Studio quota instead of the shared server key."
+        >
+          <input
+            style={styles.input}
+            type="password"
+            value={local.geminiApiKey ?? ''}
+            onChange={(e) => setLocal((s) => ({ ...s, geminiApiKey: e.target.value }))}
+            placeholder="AIza... (leave blank to use server key)"
           />
         </Field>
       </Section>
 
-      <Section title="Behaviour">
+      <Section title="Behaviour & Token Saving">
         <Toggle
           label="Humanize outputs by default"
           hint="Rewrites AI-generated text to sound natural"
@@ -51,12 +63,27 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
           checked={local.confirmBeforeSubmit}
           onChange={(v) => setLocal((s) => ({ ...s, confirmBeforeSubmit: v }))}
         />
-        <Toggle
-          label="Capture screenshot"
-          hint="Send a screenshot of the tab along with DOM context (more accurate but slightly slower)"
-          checked={local.captureScreenshot}
-          onChange={(v) => setLocal((s) => ({ ...s, captureScreenshot: v }))}
-        />
+        <Field
+          label="Screenshot mode"
+          hint="Auto skips screenshots on text/form tasks (saves ~70% tokens) and captures only when your command mentions images or screen."
+        >
+          <select
+            style={styles.input}
+            value={local.screenshotMode}
+            onChange={(e) => {
+              const mode = e.target.value as ScreenshotMode;
+              setLocal((s) => ({
+                ...s,
+                screenshotMode: mode,
+                captureScreenshot: mode !== 'off',
+              }));
+            }}
+          >
+            <option value="auto">Auto (Recommended — lowest tokens)</option>
+            <option value="always">Always capture screenshot</option>
+            <option value="off">Off (DOM text only)</option>
+          </select>
+        </Field>
       </Section>
 
       <Section title="Resources">
@@ -70,7 +97,7 @@ export function SettingsPanel({ settings, onSave }: SettingsPanelProps) {
           Get a Gemini API key (free)
         </a>
         <a
-          href="https://github.com/your-org/overlay-agent"
+          href="https://github.com/ayushkushwaha020/Web-companion"
           target="_blank"
           rel="noreferrer"
           style={styles.link}

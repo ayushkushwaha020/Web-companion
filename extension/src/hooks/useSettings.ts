@@ -3,15 +3,8 @@
  */
 
 import { useState, useEffect, useCallback } from 'react';
-import { getSettings, saveSettings } from '../services/storage.service';
+import { DEFAULT_SETTINGS, getSettings, saveSettings } from '../services/storage.service';
 import type { Settings } from '../types';
-
-const DEFAULT_SETTINGS: Settings = {
-  apiBaseUrl: 'http://localhost:8000',
-  humanizeByDefault: true,
-  confirmBeforeSubmit: true,
-  captureScreenshot: true,
-};
 
 interface UseSettingsReturn {
   settings: Settings;

@@ -1,6 +1,10 @@
 """
 GeminiService — wraps the google-genai SDK for plan generation and drafting.
 All Gemini API calls are isolated here; routes never import the SDK directly.
+Supports:
+  - Per-request BYOK (X-Gemini-Api-Key header) or server key pool failover
+  - Compact token-efficient prompts
+  - Automatic retry + model fallback on 429/503
 """
 
 import asyncio
@@ -15,12 +19,29 @@ from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
 from app.core.config import get_settings
-from app.models.plan import AgentAction, AgentPlan, PageContext, PlanRequest
+from app.models.plan import AgentAction, AgentPlan, FormField, PlanRequest
 from app.models.draft import DraftRequest, DraftResponse
 
 logger = logging.getLogger(__name__)
 
 _TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+_QUOTA_ROTATE_CODES = {429, 403}
+
+_PLAN_SYSTEM_PROMPT = """\
+You are OverlayAgent, a browser task planner.
+Given a command and page context, output ONLY valid JSON matching:
+{"summary":"1-sentence summary","confidence":0.85,"steps":[{"action":"fill|click|inject_text|scroll|highlight","selector":"CSS selector","value":"text if needed","description":"short step label"}]}
+Rules:
+- Prefer #id, then [name="..."], then [placeholder="..."] selectors.
+- Never auto-submit forms; if submit is needed, prefix description with "⚠️ Submit (confirm): ".
+- Be concise; emit only required steps."""
+
+_DRAFT_SYSTEM_PROMPT = """\
+You are OverlayAgent, a concise writing assistant. {humanize_note}
+Output ONLY the requested text with no preamble.
+For emails, format with Subject:, To:, and Body."""
+
+_HUMANIZE_NOTE = "Write naturally like a real person, avoiding stiff AI phrasing."
 
 
 class UpstreamUnavailableError(Exception):
@@ -30,60 +51,55 @@ class UpstreamUnavailableError(Exception):
         super().__init__(message)
         self.status_code = status_code
 
-_PLAN_SYSTEM_PROMPT = """\
-You are OverlayAgent, an AI that helps users automate tasks in their browser.
-Given a user command and the current page context (URL, title, visible text, and form fields),
-produce a JSON action plan to fulfil the command.
-
-Rules:
-- Output ONLY valid JSON — no markdown fences, no commentary.
-- Each step must have: action, description, and optionally selector and/or value.
-- Valid actions: fill, click, inject_text, scroll, highlight.
-- Use CSS selectors (prefer id > name > placeholder-based selectors).
-- Never auto-submit forms. If a submit action is needed, include it but mark description as "⚠️ Submit — user must confirm".
-- Keep steps minimal and targeted.
-- confidence must be between 0.0 and 1.0.
-
-Output schema:
-{
-  "summary": "One sentence describing what will happen.",
-  "confidence": 0.85,
-  "steps": [
-    {"action": "fill", "selector": "#product-title", "value": "...", "description": "Fill product title"},
-    ...
-  ]
-}
-"""
-
-_DRAFT_SYSTEM_PROMPT = """\
-You are OverlayAgent, an AI writing assistant.
-Write clear, professional, human-sounding text based on the user's context and instructions.
-{humanize_note}
-Output ONLY the final text — no preamble, no labels, no markdown unless it's part of the requested content.
-For emails: include Subject, To, and Body separated by newlines with labels.
-For product descriptions: use the platform's expected format.
-"""
-
-_HUMANIZE_NOTE = "Make the output sound authentically human — natural sentence flow, mild imperfections, conversational where appropriate."
-
 
 class GeminiService:
     def __init__(self) -> None:
         settings = get_settings()
-        if not settings.has_gemini_key:
-            raise EnvironmentError(
-                "GEMINI_API_KEY is not set. Add it to your .env file."
-            )
-        self._client = genai.Client(api_key=settings.gemini_api_key)
+        self._server_keys: List[str] = settings.all_gemini_keys
         self._model = settings.gemini_model
+        self._vision_model = settings.gemini_vision_model
         self._fallback_models = settings.gemini_fallback_models
+        self._clients: dict[str, genai.Client] = {}
+        self._key_cursor = 0
 
-    async def generate_plan(self, request: PlanRequest) -> AgentPlan:
+    def _get_client(self, api_key: str) -> genai.Client:
+        if api_key not in self._clients:
+            self._clients[api_key] = genai.Client(api_key=api_key)
+        return self._clients[api_key]
+
+    def _resolve_keys(self, user_api_key: Optional[str]) -> List[str]:
         """
-        Calls Gemini with page context (and optionally a screenshot) to produce
-        a structured action plan.
+        Orders keys to try: user-supplied BYOK key first (if provided),
+        then server keys rotated by cursor so load spreads evenly.
+        """
+        keys: List[str] = []
+        if user_api_key and user_api_key.strip():
+            keys.append(user_api_key.strip())
+
+        if self._server_keys:
+            idx = self._key_cursor % len(self._server_keys)
+            rotated = self._server_keys[idx:] + self._server_keys[:idx]
+            self._key_cursor = (self._key_cursor + 1) % len(self._server_keys)
+            for k in rotated:
+                if k not in keys:
+                    keys.append(k)
+
+        if not keys:
+            raise UpstreamUnavailableError(
+                "No Gemini API key configured. Add one in Extension Settings or server env.",
+                status_code=503,
+            )
+        return keys
+
+    async def generate_plan(
+        self, request: PlanRequest, user_api_key: Optional[str] = None
+    ) -> AgentPlan:
+        """
+        Calls Gemini with compact page context (and optional screenshot) to
+        produce a structured action plan.
         """
         contents = self._build_plan_contents(request)
+        preferred = self._vision_model if request.screenshot else self._model
 
         response = await self._generate_with_fallback(
             contents=contents,
@@ -91,25 +107,26 @@ class GeminiService:
                 system_instruction=_PLAN_SYSTEM_PROMPT,
                 response_mime_type="application/json",
                 temperature=0.2,
-                max_output_tokens=2048,
+                max_output_tokens=800,
             ),
+            preferred_model=preferred,
+            user_api_key=user_api_key,
         )
 
         raw = response.text or ""
-        logger.debug("Raw plan response: %s", raw[:500])
-
+        logger.debug("Raw plan response: %s", raw[:400])
         return self._parse_plan(raw)
 
-    async def generate_draft(self, request: DraftRequest) -> DraftResponse:
-        """
-        Generates drafted text content (email, product description, etc.).
-        """
+    async def generate_draft(
+        self, request: DraftRequest, user_api_key: Optional[str] = None
+    ) -> DraftResponse:
+        """Generates drafted text content with compact token limits."""
         humanize_note = _HUMANIZE_NOTE if request.humanize else ""
         system = _DRAFT_SYSTEM_PROMPT.format(humanize_note=humanize_note)
 
         prompt = (
             f"Type: {request.type}\n"
-            f"Context:\n{request.context}\n\n"
+            f"Context:\n{request.context[:2500]}\n\n"
             f"Instructions: {request.instructions}"
         )
 
@@ -118,13 +135,14 @@ class GeminiService:
             config=genai_types.GenerateContentConfig(
                 system_instruction=system,
                 temperature=0.7 if request.humanize else 0.3,
-                max_output_tokens=2048,
+                max_output_tokens=700,
             ),
+            preferred_model=self._model,
+            user_api_key=user_api_key,
         )
 
         content = response.text or ""
         metadata = self._extract_email_metadata(content) if request.type == "email" else {}
-
         return DraftResponse(content=content, metadata=metadata)
 
     # ── Private Helpers ───────────────────────────────────────────────────────
@@ -134,80 +152,103 @@ class GeminiService:
         *,
         contents: list,
         config: genai_types.GenerateContentConfig,
+        preferred_model: str,
+        user_api_key: Optional[str] = None,
     ):
         """
-        Retries transient Gemini errors (503/429) and falls back through
-        secondary models if the primary model is experiencing high demand.
+        Rotates through available API keys and fallback models when hitting
+        rate limits (429) or transient high-demand errors (503).
         """
-        candidates: List[str] = list(
-            dict.fromkeys([self._model, *self._fallback_models])
+        keys = self._resolve_keys(user_api_key)
+        models: List[str] = list(
+            dict.fromkeys([preferred_model, self._model, *self._fallback_models])
         )
         last_exc: Optional[genai_errors.APIError] = None
 
-        for model_name in candidates:
-            for attempt in range(2):
-                try:
-                    return await self._client.aio.models.generate_content(
-                        model=model_name,
-                        contents=contents,
-                        config=config,
-                    )
-                except genai_errors.APIError as exc:
-                    last_exc = exc
-                    code = getattr(exc, "code", None)
-                    if code in _TRANSIENT_STATUS_CODES:
-                        logger.warning(
-                            "Gemini transient error | model=%s attempt=%d code=%s",
-                            model_name,
-                            attempt + 1,
-                            code,
+        for api_key in keys:
+            client = self._get_client(api_key)
+            for model_name in models:
+                for attempt in range(2):
+                    try:
+                        return await client.aio.models.generate_content(
+                            model=model_name,
+                            contents=contents,
+                            config=config,
                         )
-                        if attempt == 0:
-                            await asyncio.sleep(0.5)
-                            continue
-                        break  # try next fallback model
-                    if code == 404:
-                        logger.warning(
-                            "Gemini model unavailable (%s), trying fallback", model_name
-                        )
-                        break
-                    raise
+                    except genai_errors.APIError as exc:
+                        last_exc = exc
+                        code = getattr(exc, "code", None)
+                        if code in _QUOTA_ROTATE_CODES:
+                            logger.warning(
+                                "Key/quota error (%s) on model=%s; switching key/model",
+                                code,
+                                model_name,
+                            )
+                            break  # switch model or next key
+                        if code in _TRANSIENT_STATUS_CODES:
+                            logger.warning(
+                                "Gemini transient error | model=%s attempt=%d code=%s",
+                                model_name,
+                                attempt + 1,
+                                code,
+                            )
+                            if attempt == 0:
+                                await asyncio.sleep(0.4)
+                                continue
+                            break
+                        if code == 404:
+                            logger.warning(
+                                "Gemini model unavailable (%s), trying fallback",
+                                model_name,
+                            )
+                            break
+                        raise
 
         code = getattr(last_exc, "code", 503) or 503
         status_code = code if code in (429, 503) else 503
-        raise UpstreamUnavailableError(
-            "Gemini models are temporarily experiencing high demand. Please try again in a few seconds.",
-            status_code=status_code,
-        ) from last_exc
+        if status_code == 429:
+            msg = (
+                "Free-tier API quota reached. Wait a few seconds, or add your own "
+                "free Gemini API key in Settings."
+            )
+        else:
+            msg = (
+                "Gemini models are temporarily busy (high demand). "
+                "Please try again in a few seconds."
+            )
+        raise UpstreamUnavailableError(msg, status_code=status_code) from last_exc
 
     def _build_plan_contents(self, request: PlanRequest) -> list:
-        """Constructs the multimodal content list for the planning call."""
+        """Constructs a token-lean prompt from page context and optional screenshot."""
         ctx = request.page_context
-        text_part = (
-            f"Command: {request.command}\n\n"
-            f"Page URL: {ctx.url}\n"
-            f"Page title: {ctx.title}\n\n"
-            f"Visible text (truncated):\n{ctx.text[:4000]}\n\n"
-            f"Form fields ({len(ctx.forms)} found):\n"
-            + "\n".join(
-                f"  [{i}] tag={f.tag} id={f.id!r} name={f.name!r} "
-                f"placeholder={f.placeholder!r} label={f.label!r}"
-                for i, f in enumerate(ctx.forms[:30])
-            )
-        )
+        has_forms = len(ctx.forms) > 0
+        text_budget = 1200 if has_forms else 2200
 
-        parts: list = [text_part]
+        lines = [
+            f"Cmd: {request.command}",
+            f"URL: {ctx.url}",
+            f"Title: {ctx.title}",
+        ]
+
+        trimmed_text = " ".join(ctx.text[:text_budget].split())
+        if trimmed_text:
+            lines.append(f"Text: {trimmed_text}")
+
+        if has_forms:
+            lines.append(f"Fields ({min(len(ctx.forms), 25)}):")
+            for i, f in enumerate(ctx.forms[:25]):
+                lines.append(f"  [{i}] {self._format_field(f)}")
+
+        parts: list = ["\n".join(lines)]
 
         if request.screenshot:
-            # Strip the data URL prefix to get raw base64
             try:
-                _, encoded = request.screenshot.split(",", 1)
+                header, encoded = request.screenshot.split(",", 1)
+                mime = "image/jpeg" if "jpeg" in header or "jpg" in header else "image/png"
                 image_bytes = base64.b64decode(encoded)
                 parts.insert(
                     0,
-                    genai_types.Part.from_bytes(
-                        data=image_bytes, mime_type="image/png"
-                    ),
+                    genai_types.Part.from_bytes(data=image_bytes, mime_type=mime),
                 )
             except Exception as exc:
                 logger.warning("Failed to decode screenshot: %s", exc)
@@ -215,12 +256,29 @@ class GeminiService:
         return parts
 
     @staticmethod
+    def _format_field(f: FormField) -> str:
+        """Formats only non-empty attributes to minimise prompt tokens."""
+        attrs = [f.tag]
+        if f.type and f.type != "text":
+            attrs.append(f"type={f.type}")
+        if f.id:
+            attrs.append(f"id={f.id}")
+        if f.name:
+            attrs.append(f"name={f.name}")
+        if f.label:
+            attrs.append(f"label={f.label[:40]}")
+        if f.placeholder:
+            attrs.append(f"ph={f.placeholder[:40]}")
+        if f.value:
+            attrs.append(f"val={f.value[:40]}")
+        return " ".join(attrs)
+
+    @staticmethod
     def _parse_plan(raw: str) -> AgentPlan:
         """Parses the LLM JSON output into a typed AgentPlan."""
         try:
             data = json.loads(raw)
         except json.JSONDecodeError as exc:
-            # Try extracting JSON from prose (belt-and-suspenders)
             match = re.search(r"\{.*\}", raw, re.DOTALL)
             if match:
                 try:

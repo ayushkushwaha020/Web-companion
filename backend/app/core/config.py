@@ -19,11 +19,13 @@ class Settings(BaseSettings):
 
     # Gemini API
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-4-hydrogen"  # fast, balanced; swap for gemini-4-carbon for best quality
+    gemini_api_keys: str = ""  # Optional comma-separated list of keys for failover
+    gemini_model: str = "gemini-3.5-flash-lite"  # lowest token/quota footprint; high free-tier RPM
+    gemini_vision_model: str = "gemini-4-hydrogen"  # preferred when screenshot is attached
     gemini_fallback_models: List[str] = [
-        "gemini-4-argon",
-        "gemini-3.5-flash-lite",
         "gemini-3.1-flash-lite",
+        "gemini-4-hydrogen",
+        "gemini-4-argon",
     ]
 
     # Server
@@ -43,8 +45,16 @@ class Settings(BaseSettings):
     rate_limit_rpm: int = 60
 
     @property
+    def all_gemini_keys(self) -> List[str]:
+        """Returns deduplicated list of configured server API keys."""
+        raw = [k.strip() for k in self.gemini_api_keys.split(",") if k.strip()]
+        if self.gemini_api_key.strip():
+            raw.insert(0, self.gemini_api_key.strip())
+        return list(dict.fromkeys(raw))
+
+    @property
     def has_gemini_key(self) -> bool:
-        return bool(self.gemini_api_key)
+        return len(self.all_gemini_keys) > 0
 
 
 @lru_cache(maxsize=1)

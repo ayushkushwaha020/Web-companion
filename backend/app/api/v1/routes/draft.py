@@ -3,8 +3,9 @@
 """
 
 import logging
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from app.models.draft import DraftRequest, DraftResponse
 from app.services.gemini_service import GeminiService, UpstreamUnavailableError
@@ -17,16 +18,22 @@ router = APIRouter()
 @router.post("/draft", response_model=DraftResponse, summary="Generate drafted content")
 async def create_draft(
     request: DraftRequest,
+    x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
     service: GeminiService = Depends(get_gemini_service),
 ) -> DraftResponse:
     """
     Generates a human-sounding draft (email, Coursera request, product description)
     based on the provided context and instructions.
     """
-    logger.info("Draft request | type=%s humanize=%s", request.type, request.humanize)
+    logger.info(
+        "Draft request | type=%s humanize=%s byok=%s",
+        request.type,
+        request.humanize,
+        bool(x_gemini_api_key),
+    )
 
     try:
-        result = await service.generate_draft(request)
+        result = await service.generate_draft(request, user_api_key=x_gemini_api_key)
     except UpstreamUnavailableError as exc:
         logger.warning("Draft generation upstream unavailable: %s", exc)
         raise HTTPException(

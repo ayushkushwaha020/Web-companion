@@ -10,10 +10,27 @@ import { appendMessage } from '../services/storage.service';
 import type {
   AgentPlan,
   Message,
+  ScreenshotMode,
   TaskResult,
   TaskStatus,
 } from '../types';
 import { generateId } from '../utils/id';
+
+const VISION_COMMAND_PATTERN =
+  /\b(image|picture|photo|pic|screenshot|screen|visual|banner|logo|color|colour|product|describe what|read this|look at)\b/i;
+
+function shouldCaptureScreenshot(
+  command: string,
+  options: RunTaskOptions
+): boolean {
+  if (options.forceScreenshot !== undefined) {
+    return options.forceScreenshot;
+  }
+  const mode = options.screenshotMode ?? (options.captureScreenshot === false ? 'off' : 'auto');
+  if (mode === 'always') return true;
+  if (mode === 'off') return false;
+  return VISION_COMMAND_PATTERN.test(command);
+}
 
 interface UseAgentReturn {
   status: TaskStatus;
@@ -28,6 +45,8 @@ interface UseAgentReturn {
 interface RunTaskOptions {
   humanize?: boolean;
   captureScreenshot?: boolean;
+  screenshotMode?: ScreenshotMode;
+  forceScreenshot?: boolean;
 }
 
 export function useAgent(): UseAgentReturn {
@@ -51,7 +70,7 @@ export function useAgent(): UseAgentReturn {
         const pageContext = await extractDomContext();
 
         let screenshot: string | undefined;
-        if (options.captureScreenshot !== false) {
+        if (shouldCaptureScreenshot(command, options)) {
           setStatus('capturing');
           try {
             screenshot = await captureTabScreenshot();

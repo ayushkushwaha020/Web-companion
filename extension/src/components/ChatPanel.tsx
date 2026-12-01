@@ -16,6 +16,7 @@ interface ChatPanelProps {
 
 export function ChatPanel({ settings }: ChatPanelProps) {
   const [command, setCommand] = useState('');
+  const [forceScreenshot, setForceScreenshot] = useState<boolean | undefined>(undefined);
   const { status, plan, results, error, runTask, confirmAndExecute, cancelTask } = useAgent();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -34,8 +35,23 @@ export function ChatPanel({ settings }: ChatPanelProps) {
     await runTask(trimmed, {
       humanize: settings.humanizeByDefault,
       captureScreenshot: settings.captureScreenshot,
+      screenshotMode: settings.screenshotMode,
+      forceScreenshot,
     });
   };
+
+  const cycleScreenshotOverride = () => {
+    setForceScreenshot((prev) =>
+      prev === undefined ? true : prev === true ? false : undefined
+    );
+  };
+
+  const visionLabel =
+    forceScreenshot === true
+      ? 'Screenshot: ON'
+      : forceScreenshot === false
+      ? 'Screenshot: OFF (low tokens)'
+      : `Screenshot: ${settings.screenshotMode.toUpperCase()}`;
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === 'Enter' && !e.shiftKey) {
@@ -51,6 +67,15 @@ export function ChatPanel({ settings }: ChatPanelProps) {
       {/* Status bar */}
       <div style={styles.statusBar}>
         <StatusBadge status={status} />
+        <button
+          type="button"
+          onClick={cycleScreenshotOverride}
+          style={styles.visionPill}
+          title="Click to toggle screenshot for this session (Auto saves tokens on text/form tasks)"
+        >
+          <Camera size={11} />
+          {visionLabel}
+        </button>
         {results.length > 0 && (
           <span style={styles.resultCount}>
             {results.filter((r) => r.success).length}/{results.length} steps done
@@ -183,6 +208,18 @@ const styles: Record<string, React.CSSProperties> = {
   resultCount: {
     fontSize: 11,
     color: 'var(--color-text-muted)',
+  },
+  visionPill: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    padding: '2px 7px',
+    borderRadius: 99,
+    background: 'var(--color-surface)',
+    border: '1px solid var(--color-border)',
+    color: 'var(--color-text-muted)',
+    fontSize: 10,
+    fontWeight: 500,
   },
   results: {
     padding: '8px 12px',

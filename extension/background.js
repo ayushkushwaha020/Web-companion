@@ -67,14 +67,15 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
 // ── Handlers ─────────────────────────────────────────────────────────────────
 
 /**
- * Captures a screenshot of the active tab as a base64 PNG data URL.
+ * Captures a screenshot of the active tab as a compressed JPEG data URL
+ * to minimise upload size and vision token usage.
  * @param {function} sendResponse
  */
 async function handleCaptureTab(sendResponse) {
   try {
     const dataUrl = await chrome.tabs.captureVisibleTab(null, {
-      format: 'png',
-      quality: 90,
+      format: 'jpeg',
+      quality: 50,
     });
     sendResponse({ screenshot: dataUrl });
   } catch (err) {
@@ -156,21 +157,22 @@ async function getActiveTab() {
  * @returns {{ text: string, url: string, title: string, forms: object[] }}
  */
 function extractPageContext() {
-  const text = document.body?.innerText?.slice(0, 8000) ?? '';
+  const text = (document.body?.innerText ?? '').replace(/\s+/g, ' ').trim().slice(0, 3000);
   const url = location.href;
   const title = document.title;
 
-  const forms = Array.from(document.querySelectorAll('input, textarea, select'))
-    .slice(0, 50)
+  const forms = Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea, select'))
+    .slice(0, 30)
     .map((el) => ({
       tag: el.tagName.toLowerCase(),
-      type: el.type ?? null,
-      name: el.name ?? null,
-      id: el.id ?? null,
-      placeholder: el.placeholder ?? null,
-      value: el.value?.slice(0, 200) ?? null,
+      type: el.type || null,
+      name: el.name || null,
+      id: el.id || null,
+      placeholder: el.placeholder || null,
+      value: el.value ? el.value.slice(0, 100) : null,
       label:
-        document.querySelector(`label[for="${el.id}"]`)?.innerText?.trim() ??
+        (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText?.trim()) ||
+        el.getAttribute('aria-label') ||
         null,
     }));
 

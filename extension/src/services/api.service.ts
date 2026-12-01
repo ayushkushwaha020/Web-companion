@@ -8,13 +8,12 @@ import { getSettings } from './storage.service';
 
 const DEFAULT_BASE_URL = 'http://localhost:8000';
 
-async function getBaseUrl(): Promise<string> {
-  const override = (window as { __OVERLAY_API_URL__?: string }).__OVERLAY_API_URL__;
-  if (override) return override.replace(/\/+$/, '');
-
+async function getRequestConfig(): Promise<{ baseUrl: string; apiKey?: string }> {
   const settings = await getSettings();
-  const configured = settings.apiBaseUrl?.trim() || DEFAULT_BASE_URL;
-  return configured.replace(/\/+$/, '');
+  const override = (window as { __OVERLAY_API_URL__?: string }).__OVERLAY_API_URL__;
+  const baseUrl = (override || settings.apiBaseUrl?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const apiKey = settings.geminiApiKey?.trim() || undefined;
+  return { baseUrl, apiKey };
 }
 
 /**
@@ -24,12 +23,13 @@ async function apiFetch<T>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const baseUrl = await getBaseUrl();
+  const { baseUrl, apiKey } = await getRequestConfig();
   const url = `${baseUrl}${path}`;
 
   const response = await fetch(url, {
     headers: {
       'Content-Type': 'application/json',
+      ...(apiKey ? { 'X-Gemini-Api-Key': apiKey } : {}),
       ...options.headers,
     },
     ...options,

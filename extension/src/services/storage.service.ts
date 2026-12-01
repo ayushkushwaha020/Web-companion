@@ -11,11 +11,13 @@ const KEYS = {
   SESSION_TOKEN: 'overlay_session_token',
 } as const;
 
-const DEFAULT_SETTINGS: Settings = {
-  apiBaseUrl: 'http://localhost:8000',
+export const DEFAULT_SETTINGS: Settings = {
+  apiBaseUrl: 'https://web-companion-api.onrender.com',
+  geminiApiKey: '',
   humanizeByDefault: true,
   confirmBeforeSubmit: true,
   captureScreenshot: true,
+  screenshotMode: 'auto',
 };
 
 // ── Settings ─────────────────────────────────────────────────────────────────

@@ -54,9 +54,13 @@ export interface Message {
   plan?: AgentPlan;
 }
 
+export type ScreenshotMode = 'auto' | 'always' | 'off';
+
 export interface Settings {
   apiBaseUrl: string;
+  geminiApiKey?: string;
   humanizeByDefault: boolean;
   confirmBeforeSubmit: boolean;
   captureScreenshot: boolean;
+  screenshotMode: ScreenshotMode;
 }

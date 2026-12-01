@@ -4,8 +4,9 @@
 
 import logging
 from functools import lru_cache
+from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, Header, HTTPException, status
 
 from app.models.plan import PlanRequest, PlanResponse
 from app.services.gemini_service import GeminiService, UpstreamUnavailableError
@@ -16,26 +17,18 @@ router = APIRouter()
 
 @lru_cache(maxsize=1)
 def _get_gemini_service() -> GeminiService:
-    """Lazily initialised singleton — raises clearly if key is missing."""
-    try:
-        return GeminiService()
-    except EnvironmentError as exc:
-        raise RuntimeError(str(exc)) from exc
+    """Lazily initialised singleton."""
+    return GeminiService()
 
 
 def get_gemini_service() -> GeminiService:
-    try:
-        return _get_gemini_service()
-    except RuntimeError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=str(exc),
-        ) from exc
+    return _get_gemini_service()
 
 
 @router.post("/plan", response_model=PlanResponse, summary="Generate agent action plan")
 async def create_plan(
     request: PlanRequest,
+    x_gemini_api_key: Optional[str] = Header(default=None, alias="X-Gemini-Api-Key"),
     service: GeminiService = Depends(get_gemini_service),
 ) -> PlanResponse:
     """
@@ -43,13 +36,15 @@ async def create_plan(
     screenshot), returns a structured step-by-step action plan.
     """
     logger.info(
-        "Planning request | url=%s command=%r",
+        "Planning request | url=%s command=%r has_screenshot=%s byok=%s",
         request.page_context.url,
         request.command[:80],
+        bool(request.screenshot),
+        bool(x_gemini_api_key),
     )
 
     try:
-        plan = await service.generate_plan(request)
+        plan = await service.generate_plan(request, user_api_key=x_gemini_api_key)
     except UpstreamUnavailableError as exc:
         logger.warning("Plan generation upstream unavailable: %s", exc)
         raise HTTPException(
