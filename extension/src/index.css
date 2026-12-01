@@ -71,3 +71,12 @@ input {
   background: var(--color-border);
   border-radius: 99px;
 }
+
+@keyframes spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}

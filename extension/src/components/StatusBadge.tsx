@@ -2,12 +2,12 @@
  * StatusBadge — a small coloured pill reflecting the current agent state.
  */
 
-import { Loader2, CheckCircle, AlertCircle, Eye, Brain, Play, Circle } from 'lucide-react';
+import { Loader2, CheckCircle, AlertCircle, Eye, Brain, Play, Circle, type LucideIcon } from 'lucide-react';
 import type { TaskStatus } from '../types';
 
 const STATUS_CONFIG: Record<
   TaskStatus,
-  { label: string; color: string; icon: React.ComponentType<{ size: number }> }
+  { label: string; color: string; icon: LucideIcon }
 > = {
   idle:      { label: 'Ready',     color: 'var(--color-text-muted)',  icon: Circle },
   capturing: { label: 'Capturing', color: 'var(--color-warning)',     icon: Eye },
