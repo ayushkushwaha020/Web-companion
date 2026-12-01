@@ -4,7 +4,7 @@
  */
 
 import { useState, useRef, useEffect } from 'react';
-import { Send, Camera, Zap, CheckCircle, XCircle, Loader2, AlertTriangle } from 'lucide-react';
+import { Send, Camera, Zap, CheckCircle, XCircle, Loader2, AlertTriangle, Copy, RotateCcw } from 'lucide-react';
 import { useAgent } from '../hooks/useAgent';
 import { checkHealth } from '../services/api.service';
 import { PlanConfirmation } from './PlanConfirmation';
@@ -17,8 +17,9 @@ interface ChatPanelProps {
 
 export function ChatPanel({ settings }: ChatPanelProps) {
   const [command, setCommand] = useState('');
+  const [copied, setCopied] = useState(false);
   const [forceScreenshot, setForceScreenshot] = useState<boolean | undefined>(undefined);
-  const { status, plan, results, error, runTask, confirmAndExecute, cancelTask } = useAgent();
+  const { status, plan, responseText, results, error, runTask, confirmAndExecute, cancelTask } = useAgent();
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   // Wake up Render free-tier backend as soon as side panel opens
@@ -90,12 +91,37 @@ export function ChatPanel({ settings }: ChatPanelProps) {
       </div>
 
       {/* Plan confirmation view */}
-      {status === 'confirming' && plan && (
+      {status === 'confirming' && plan && plan.steps.length > 0 && (
         <PlanConfirmation
           plan={plan}
           onConfirm={confirmAndExecute}
           onCancel={cancelTask}
         />
+      )}
+
+      {/* Assistant response summary (shown when done or Q&A) */}
+      {status === 'done' && responseText && (
+        <div style={styles.responseBox}>
+          <p style={styles.responseText}>{responseText}</p>
+          <div style={styles.responseActions}>
+            <button
+              type="button"
+              style={styles.smallBtn}
+              onClick={() => {
+                navigator.clipboard?.writeText(responseText);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+            >
+              <Copy size={11} />
+              {copied ? 'Copied' : 'Copy'}
+            </button>
+            <button type="button" style={styles.smallBtn} onClick={cancelTask}>
+              <RotateCcw size={11} />
+              New task
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Execution results */}
@@ -256,6 +282,39 @@ const styles: Record<string, React.CSSProperties> = {
     color: 'var(--color-error)',
     fontSize: 12,
     lineHeight: 1.5,
+  },
+  responseBox: {
+    margin: '10px 12px',
+    padding: '10px 12px',
+    borderRadius: 'var(--radius-sm)',
+    background: 'var(--color-surface)',
+    border: '1px solid var(--color-border)',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 8,
+    overflowY: 'auto',
+    maxHeight: 220,
+  },
+  responseText: {
+    fontSize: 12,
+    color: 'var(--color-text)',
+    lineHeight: 1.5,
+    whiteSpace: 'pre-wrap',
+  },
+  responseActions: {
+    display: 'flex',
+    gap: 6,
+  },
+  smallBtn: {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 4,
+    padding: '4px 8px',
+    borderRadius: 'var(--radius-sm)',
+    background: 'var(--color-bg)',
+    border: '1px solid var(--color-border)',
+    color: 'var(--color-text-muted)',
+    fontSize: 11,
   },
   quickPrompts: {
     flex: 1,

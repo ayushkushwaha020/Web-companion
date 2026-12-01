@@ -35,6 +35,7 @@ function shouldCaptureScreenshot(
 interface UseAgentReturn {
   status: TaskStatus;
   plan: AgentPlan | null;
+  responseText: string | null;
   results: TaskResult[];
   error: string | null;
   runTask: (command: string, options?: RunTaskOptions) => Promise<void>;
@@ -52,6 +53,7 @@ interface RunTaskOptions {
 export function useAgent(): UseAgentReturn {
   const [status, setStatus] = useState<TaskStatus>('idle');
   const [plan, setPlan] = useState<AgentPlan | null>(null);
+  const [responseText, setResponseText] = useState<string | null>(null);
   const [results, setResults] = useState<TaskResult[]>([]);
   const [error, setError] = useState<string | null>(null);
 
@@ -62,6 +64,7 @@ export function useAgent(): UseAgentReturn {
     async (command: string, options: RunTaskOptions = {}) => {
       setStatus('capturing');
       setPlan(null);
+      setResponseText(null);
       setResults([]);
       setError(null);
 
@@ -99,19 +102,22 @@ export function useAgent(): UseAgentReturn {
           humanize: options.humanize,
         });
 
+        const summaryText = draftedContent ?? agentPlan.summary;
         setPlan(agentPlan);
+        setResponseText(summaryText);
 
         // Log assistant plan
         const assistantMsg: Message = {
           id: generateId(),
           role: 'assistant',
-          content: draftedContent ?? agentPlan.summary,
+          content: summaryText,
           timestamp: Date.now(),
           plan: agentPlan,
         };
         void appendMessage(assistantMsg);
 
-        setStatus('confirming'); // hand off to user to confirm
+        // Skip confirmation gate when there are no DOM steps (pure Q&A / describe)
+        setStatus(agentPlan.steps.length > 0 ? 'confirming' : 'done');
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
         setError(message);
@@ -154,12 +160,13 @@ export function useAgent(): UseAgentReturn {
 
   const cancelTask = useCallback(() => {
     setPlan(null);
+    setResponseText(null);
     setResults([]);
     setError(null);
     setStatus('idle');
   }, []);
 
-  return { status, plan, results, error, runTask, confirmAndExecute, cancelTask };
+  return { status, plan, responseText, results, error, runTask, confirmAndExecute, cancelTask };
 }
 
 function sleep(ms: number): Promise<void> {

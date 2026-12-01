@@ -68,30 +68,46 @@ function dispatchAction(action, selector, value) {
 function fillField(selector, value) {
   const el = requireElement(selector);
 
+  if (el.isContentEditable) {
+    return injectText(selector, value);
+  }
+
   if (!['INPUT', 'TEXTAREA', 'SELECT'].includes(el.tagName)) {
     throw new Error(`Element "${selector}" is not a fillable field.`);
   }
 
+  const cleanValue = sanitiseValue(value);
+
+  if (el.tagName === 'SELECT') {
+    const options = Array.from(el.options);
+    const match = options.find(
+      (opt) =>
+        opt.value === cleanValue ||
+        opt.text.trim().toLowerCase() === cleanValue.toLowerCase()
+    );
+    el.value = match ? match.value : cleanValue;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    return `Selected "${el.value}" in "${selector}".`;
+  }
+
   // Native input value setter (bypasses React's synthetic event system)
   const nativeInputValueSetter = Object.getOwnPropertyDescriptor(
-    el.tagName === 'SELECT'
-      ? HTMLSelectElement.prototype
-      : el.tagName === 'TEXTAREA'
+    el.tagName === 'TEXTAREA'
       ? HTMLTextAreaElement.prototype
       : HTMLInputElement.prototype,
     'value'
   )?.set;
 
   if (nativeInputValueSetter) {
-    nativeInputValueSetter.call(el, sanitiseValue(value));
+    nativeInputValueSetter.call(el, cleanValue);
   } else {
-    el.value = sanitiseValue(value);
+    el.value = cleanValue;
   }
 
   el.dispatchEvent(new Event('input', { bubbles: true }));
   el.dispatchEvent(new Event('change', { bubbles: true }));
 
-  return `Filled "${selector}" with ${value?.length ?? 0} chars.`;
+  return `Filled "${selector}" with ${cleanValue.length} chars.`;
 }
 
 /**
@@ -166,7 +182,12 @@ function requireElement(selector) {
   if (!selector || typeof selector !== 'string') {
     throw new Error('A valid CSS selector is required.');
   }
-  const el = document.querySelector(selector);
+  let el;
+  try {
+    el = document.querySelector(selector);
+  } catch {
+    throw new Error(`Invalid CSS selector: "${selector}"`);
+  }
   if (!el) {
     throw new Error(`Element not found for selector: "${selector}"`);
   }

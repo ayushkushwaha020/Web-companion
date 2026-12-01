@@ -182,15 +182,19 @@ function extractPageContext() {
   const url = location.href;
   const title = document.title;
 
-  const forms = Array.from(document.querySelectorAll('input:not([type="hidden"]), textarea, select'))
+  const forms = Array.from(
+    document.querySelectorAll(
+      'input:not([type="hidden"]), textarea, select, [contenteditable="true"], [role="textbox"]'
+    )
+  )
     .slice(0, 30)
     .map((el) => ({
-      tag: el.tagName.toLowerCase(),
-      type: el.type || null,
-      name: el.name || null,
+      tag: el.isContentEditable ? 'contenteditable' : el.tagName.toLowerCase(),
+      type: el.type || el.getAttribute('role') || null,
+      name: el.name || el.getAttribute('data-testid') || null,
       id: el.id || null,
-      placeholder: el.placeholder || null,
-      value: el.value ? el.value.slice(0, 100) : null,
+      placeholder: el.placeholder || el.getAttribute('aria-placeholder') || null,
+      value: (el.value ?? el.innerText ?? '').slice(0, 100) || null,
       label:
         (el.id && document.querySelector(`label[for="${CSS.escape(el.id)}"]`)?.innerText?.trim()) ||
         el.getAttribute('aria-label') ||
