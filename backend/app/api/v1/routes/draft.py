@@ -7,7 +7,7 @@ import logging
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.models.draft import DraftRequest, DraftResponse
-from app.services.gemini_service import GeminiService
+from app.services.gemini_service import GeminiService, UpstreamUnavailableError
 from app.api.v1.routes.plan import get_gemini_service
 
 logger = logging.getLogger(__name__)
@@ -27,6 +27,12 @@ async def create_draft(
 
     try:
         result = await service.generate_draft(request)
+    except UpstreamUnavailableError as exc:
+        logger.warning("Draft generation upstream unavailable: %s", exc)
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc),
+        ) from exc
     except Exception as exc:
         logger.exception("Draft generation failed")
         raise HTTPException(

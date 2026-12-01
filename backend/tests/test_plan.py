@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 
 from app.main import app
 from app.models.plan import AgentPlan, AgentAction
+from app.services.gemini_service import UpstreamUnavailableError
 
 
 SAMPLE_PAGE_CONTEXT = {
@@ -94,3 +95,23 @@ def test_plan_invalid_screenshot(client):
     }
     response = client.post("/api/v1/plan", json=payload)
     assert response.status_code == 422
+
+
+@patch("app.api.v1.routes.plan._get_gemini_service")
+def test_plan_upstream_unavailable(mock_service_factory, client):
+    mock_service = MagicMock()
+    mock_service.generate_plan = AsyncMock(
+        side_effect=UpstreamUnavailableError(
+            "Gemini models are temporarily experiencing high demand.",
+            status_code=503,
+        )
+    )
+    mock_service_factory.return_value = mock_service
+
+    payload = {
+        "command": "Fill the form",
+        "page_context": SAMPLE_PAGE_CONTEXT,
+    }
+    response = client.post("/api/v1/plan", json=payload)
+    assert response.status_code == 503
+    assert "high demand" in response.json()["detail"].lower()

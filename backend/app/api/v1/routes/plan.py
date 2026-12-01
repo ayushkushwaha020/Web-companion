@@ -8,7 +8,7 @@ from functools import lru_cache
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.models.plan import PlanRequest, PlanResponse
-from app.services.gemini_service import GeminiService
+from app.services.gemini_service import GeminiService, UpstreamUnavailableError
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -50,6 +50,12 @@ async def create_plan(
 
     try:
         plan = await service.generate_plan(request)
+    except UpstreamUnavailableError as exc:
+        logger.warning("Plan generation upstream unavailable: %s", exc)
+        raise HTTPException(
+            status_code=exc.status_code,
+            detail=str(exc),
+        ) from exc
     except Exception as exc:
         logger.exception("Plan generation failed")
         raise HTTPException(

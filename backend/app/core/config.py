@@ -20,6 +20,11 @@ class Settings(BaseSettings):
     # Gemini API
     gemini_api_key: str = ""
     gemini_model: str = "gemini-4-hydrogen"  # fast, balanced; swap for gemini-4-carbon for best quality
+    gemini_fallback_models: List[str] = [
+        "gemini-4-argon",
+        "gemini-3.5-flash-lite",
+        "gemini-3.1-flash-lite",
+    ]
 
     # Server
     host: str = "0.0.0.0"

@@ -3,13 +3,15 @@ GeminiService — wraps the google-genai SDK for plan generation and drafting.
 All Gemini API calls are isolated here; routes never import the SDK directly.
 """
 
+import asyncio
 import base64
 import json
 import logging
 import re
-from typing import Optional
+from typing import List, Optional
 
 import google.genai as genai
+from google.genai import errors as genai_errors
 from google.genai import types as genai_types
 
 from app.core.config import get_settings
@@ -17,6 +19,16 @@ from app.models.plan import AgentAction, AgentPlan, PageContext, PlanRequest
 from app.models.draft import DraftRequest, DraftResponse
 
 logger = logging.getLogger(__name__)
+
+_TRANSIENT_STATUS_CODES = {429, 500, 502, 503, 504}
+
+
+class UpstreamUnavailableError(Exception):
+    """Raised when Gemini models are temporarily unavailable or rate-limited."""
+
+    def __init__(self, message: str, status_code: int = 503) -> None:
+        super().__init__(message)
+        self.status_code = status_code
 
 _PLAN_SYSTEM_PROMPT = """\
 You are OverlayAgent, an AI that helps users automate tasks in their browser.
@@ -64,6 +76,7 @@ class GeminiService:
             )
         self._client = genai.Client(api_key=settings.gemini_api_key)
         self._model = settings.gemini_model
+        self._fallback_models = settings.gemini_fallback_models
 
     async def generate_plan(self, request: PlanRequest) -> AgentPlan:
         """
@@ -72,8 +85,7 @@ class GeminiService:
         """
         contents = self._build_plan_contents(request)
 
-        response = await self._client.aio.models.generate_content(
-            model=self._model,
+        response = await self._generate_with_fallback(
             contents=contents,
             config=genai_types.GenerateContentConfig(
                 system_instruction=_PLAN_SYSTEM_PROMPT,
@@ -101,8 +113,7 @@ class GeminiService:
             f"Instructions: {request.instructions}"
         )
 
-        response = await self._client.aio.models.generate_content(
-            model=self._model,
+        response = await self._generate_with_fallback(
             contents=[prompt],
             config=genai_types.GenerateContentConfig(
                 system_instruction=system,
@@ -117,6 +128,57 @@ class GeminiService:
         return DraftResponse(content=content, metadata=metadata)
 
     # ── Private Helpers ───────────────────────────────────────────────────────
+
+    async def _generate_with_fallback(
+        self,
+        *,
+        contents: list,
+        config: genai_types.GenerateContentConfig,
+    ):
+        """
+        Retries transient Gemini errors (503/429) and falls back through
+        secondary models if the primary model is experiencing high demand.
+        """
+        candidates: List[str] = list(
+            dict.fromkeys([self._model, *self._fallback_models])
+        )
+        last_exc: Optional[genai_errors.APIError] = None
+
+        for model_name in candidates:
+            for attempt in range(2):
+                try:
+                    return await self._client.aio.models.generate_content(
+                        model=model_name,
+                        contents=contents,
+                        config=config,
+                    )
+                except genai_errors.APIError as exc:
+                    last_exc = exc
+                    code = getattr(exc, "code", None)
+                    if code in _TRANSIENT_STATUS_CODES:
+                        logger.warning(
+                            "Gemini transient error | model=%s attempt=%d code=%s",
+                            model_name,
+                            attempt + 1,
+                            code,
+                        )
+                        if attempt == 0:
+                            await asyncio.sleep(0.5)
+                            continue
+                        break  # try next fallback model
+                    if code == 404:
+                        logger.warning(
+                            "Gemini model unavailable (%s), trying fallback", model_name
+                        )
+                        break
+                    raise
+
+        code = getattr(last_exc, "code", 503) or 503
+        status_code = code if code in (429, 503) else 503
+        raise UpstreamUnavailableError(
+            "Gemini models are temporarily experiencing high demand. Please try again in a few seconds.",
+            status_code=status_code,
+        ) from last_exc
 
     def _build_plan_contents(self, request: PlanRequest) -> list:
         """Constructs the multimodal content list for the planning call."""
